@@ -1,119 +1,101 @@
-# VLM + RL social navigation for linorobot2
+# VLM + RL Social Navigation (`vlm_rl_group`)
 
-Workspace ROS 2 Humble cho robot linorobot2: mô phỏng Gazebo Classic, nhận biết
-người từ camera RGB-D, suy luận trạng thái tương tác bằng VLM và điều khiển robot
-bằng chính sách Recurrent PPO. Mã nguồn cũng có một nhánh Nav2 với social
-costmap để thử nghiệm điều hướng xã hội độc lập với chính sách RL.
-
-## Luồng dữ liệu
-
-```text
-RGB-D + TF → YOLO Pose, depth, tracking → /people/tracks
-                                    └→ VLM Qwen (tùy chọn) → /social_perception/vlm_person_states
-/people/tracks + trạng thái VLM → constraint field → quan sát của Recurrent PPO
-đích + odometry + laser scan ────────────────────────────────┘
-Recurrent PPO → /cmd_vel
-```
-
-VLM chạy ở node riêng, được bật bằng `vlm_interaction:=true`. Khi chạy agent RL,
-chính sách xuất lệnh vận tốc trực tiếp; Nav2 không điều khiển cùng tuyến đường.
-`social_navigation` cung cấp thêm social costmap cho luồng Nav2 riêng.
-
-## Cấu trúc repo
-
-| Thư mục | Vai trò |
-| --- | --- |
-| `linorobot2_*` | Robot, URDF, Gazebo, bản đồ, cấu hình Nav2 và bringup. |
-| `social_perception/` | RGB-D, YOLO Pose, tracking, VLM và ROS messages. |
-| `social_navigation/` | Social costmap, kịch bản người trong mô phỏng và RViz. |
-| `social_rl/` | Constraint field, môi trường huấn luyện, Recurrent PPO và agent chạy model. |
-| `social_camera_zmq/` | Truyền ảnh camera qua ZMQ khi dùng camera ở máy khác. |
-| `docs/`, `recordings/` | Tài liệu và dữ liệu ghi hình đã được đưa vào repo. |
-
-Hướng dẫn chi tiết nằm trong
-[`social_perception/README.md`](social_perception/README.md),
-[`social_navigation/README.md`](social_navigation/README.md) và
-[`social_rl/README.md`](social_rl/README.md). Cấu hình train và tham số robot
-nằm trong các thư mục `config/` của từng package.
-
-## Yêu cầu và build
-
-- Ubuntu với ROS 2 Humble, Gazebo Classic và `colcon`.
-- Các ROS dependency của từng package theo `package.xml`.
-- Python dependency trong `social_perception/requirements.txt` và
-  `social_rl/requirements.txt`; chọn bản PyTorch phù hợp với GPU riêng.
-- Checkpoint YOLO Pose cục bộ để lấy keypoint và body yaw. Khi bật VLM, cần
-  thêm Qwen base model và adapter cục bộ theo
-  `social_perception/config/social_vlm_interaction.yaml`.
-- Checkpoint Recurrent PPO `.zip` và `env_config.yaml` đi cùng checkpoint để
-  chạy agent. Không có bước tải model trong luồng chạy robot.
-
-Đặt repo trong `src/` của một ROS workspace, rồi build từ thư mục cha:
-
+## 1. Clone & Build Workspace
 ```bash
-mkdir -p ~/vlm_rl_ws/src
-git clone https://github.com/caoson892005-hash/vlm_rl.git ~/vlm_rl_ws/src/vlm_rl
-cd ~/vlm_rl_ws
+git clone https://github.com/hwngo/vlm-social-nav.git ~/vlm_rl_group
+cd ~/vlm_rl_group
 source /opt/ros/humble/setup.bash
 colcon build --symlink-install --packages-up-to social_rl social_navigation
 source install/setup.bash
 ```
 
-Cài Python dependency trên môi trường dùng để chạy perception/RL trước khi
-launch. Các gói VLM chỉ cần thiết khi bật node Qwen. Adapter, checkpoint train,
-file ZIP và cache sinh ra trong quá trình chạy không được đồng bộ vào Git.
-
-## Chạy mô phỏng với VLM và RL
-
-Mở mỗi lệnh trong một terminal đã `source /opt/ros/humble/setup.bash` và
-`source ~/vlm_rl_ws/install/setup.bash`. Chuẩn bị sẵn đường dẫn cục bộ cho
-YOLO Pose, adapter VLM và checkpoint RL; các đường dẫn trong YAML cần được đặt
-theo máy đang chạy.
-
+## 2. Tải Model (Hugging Face)
 ```bash
-# 1. Robot và Gazebo
-ros2 launch linorobot2_gazebo gazebo.launch.py gui:=false run_ekf:=true
+cd ~/vlm_rl_group
+hf download hwngo/vlmrl-v1-4bit --local-dir vlmrl-v1-4bit-91.43%-nb
+hf download hwngo/vlmdwa-v1-4bit --local-dir vlmdwa-v1-4bit-70.84%
+hf download hwngo/yolo26n-pose-openvino --local-dir yolo26n-pose_openvino_model
+```
+*(Chưa có Policy RL).*
 
-# 2. RGB-D, tracking và VLM
-ros2 launch social_navigation social_bringup.launch.py \
-  sim:=true vlm_interaction:=true \
-  yolo_model_path:=/absolute/path/to/yolo-pose.pt
+## 3. Quy trình Git nhóm (Cấm push thẳng `main`)
+```bash
+# Tạo nhánh cá nhân (làm 1 lần đầu)
+git checkout -b feat/ten-ban
 
-# 3. Thả người vào mô phỏng
-ros2 launch social_navigation social_sim.launch.py scenario:=talking
+# Lưu & đẩy code lên nhánh riêng
+git add . && git commit -m "mo ta thay doi" && git push -u origin feat/ten-ban
 
-# 4. Chính sách RL và RViz
-ros2 launch social_rl rl_agent.launch.py \
-  model_path:=/absolute/path/to/final_model.zip \
-  sim:=true localization:=true rviz:=true people:=perception
+# Cập nhật code mới nhất từ main về nhánh mình
+git fetch origin && git merge origin/main
 ```
 
-Trong RViz, gửi đích tới `/rl_goal_pose`. Agent đọc cấu hình quan sát từ
-`env_config.yaml` nằm cạnh model; nếu dùng một file khác, truyền
-`env_config:=/absolute/path/to/env_config.yaml`. Có thể chạy riêng perception
-bằng cách bỏ `vlm_interaction:=true`, nhưng khi đó agent không nhận nhãn VLM.
-`people:=ground_truth` chỉ dùng trong Gazebo để kiểm tra policy bằng người thật
-trong mô phỏng; không chạy cùng `localization:=true`.
+## 4. Chạy Mô phỏng (Gazebo)
+Mở 4 terminal (đã `source /opt/ros/humble/setup.bash && source ~/vlm_rl_group/install/setup.bash`):
+```bash
+# Gazebo
+ros2 launch linorobot2_gazebo gazebo.launch.py gui:=false run_ekf:=true
 
-## Huấn luyện và kiểm tra
+# Perception + VLM
+ros2 launch social_navigation social_bringup.launch.py sim:=true vlm_interaction:=true yolo_model_path:=$HOME/vlm_rl_group/yolo26n-pose_openvino_model
 
-Training mặc định dùng người ground truth từ Gazebo theo
-`social_rl/config/rl_train.yaml`; không cần khởi động perception hoặc VLM.
-Sau khi mở Gazebo, chạy:
+# Spawn người (talking / waiting / walking)
+ros2 launch social_navigation social_sim.launch.py scenario:=talking
 
+# RL Agent + RViz (gửi goal tới /rl_goal_pose)
+ros2 launch social_rl rl_agent.launch.py model_path:=$HOME/vlm_rl_group/final_model.zip sim:=true localization:=true rviz:=true people:=perception
+```
+## 5. Train RL
 ```bash
 ros2 launch social_rl rl_train.launch.py
 ```
 
-Xem [`social_rl/RUN_RL.txt`](social_rl/RUN_RL.txt) và
-[`social_rl/TRAIN_RL.txt`](social_rl/TRAIN_RL.txt) để biết cách đặt kịch bản,
-resume checkpoint và đánh giá policy. Các kiểm tra mã nguồn có thể chạy bằng:
-
+## 6. Chạy Robot thật
 ```bash
-python3 -m unittest discover -s ~/vlm_rl_ws/src/vlm_rl/social_perception/test
-python3 -m pytest ~/vlm_rl_ws/src/vlm_rl/social_rl/test
-```
+# micro-ros
+LINOROBOT2_LASER_SENSOR="" LINOROBOT2_DEPTH_SENSOR="" ros2 launch linorobot2_bringup bringup.launch.py base_serial_port:=/dev/ttyUSB1
 
-Các file cấu hình mô phỏng và robot thật khác nhau ở thời gian ROS, camera,
-TF và topic vận tốc. Chọn `sim:=false` cùng profile cấu hình tương ứng khi chạy
-trên robot thật; kiểm tra lại model, map và topic trước khi cấp lệnh di chuyển.
+# lidar
+ros2 launch ldlidar_stl_ros2 ld19.launch.py port_name:=/dev/ttyUSB0
+
+# depth camera
+ros2 launch realsense2_camera rs_launch.py camera_name:=camera camera_namespace:=/ align_depth.enable:=true enable_sync:=true rgb_camera.color_profile:=424x240x15 depth_module.depth_profile:=480x270x15 
+
+# stream camera
+ifconfig
+ros2 launch social_camera_zmq zmq_camera_sender.launch.py \
+  config_file:=$(ros2 pkg prefix social_camera_zmq)/share/social_camera_zmq/config/pi_realsense_d435i.yaml
+
+# receiver camera
+PI_IP=192.168.1.10
+ros2 run social_camera_zmq zmq_camera_receiver.py --ros-args \
+  --params-file "$(ros2 pkg prefix social_camera_zmq)/share/social_camera_zmq/config/laptop_rgbd.yaml"
+
+# YOLO
+ros2 run social_perception social_vlm_perception.py --ros-args \
+  --params-file "$(ros2 pkg prefix social_perception)/share/social_perception/config/social_vlm_perception_real.yaml" \
+  -p target_frame:=odom \
+  -p yolo_model_path:=/home/hung/vlm_rl_group/yolo26n-pose_openvino_model \
+  --remap /camera/depth/image_raw:=/camera/aligned_depth_to_color/image_raw \
+  --remap /camera/depth/camera_info:=/camera/aligned_depth_to_color/camera_info
+
+# VLM
+ros2 run social_perception social_vlm_interaction.py --ros-args \
+  --params-file "$(ros2 pkg prefix social_perception)/share/social_perception/config/social_vlm_interaction_real.yaml" \
+  -p mock_vlm:=false 
+
+ros2 run social_perception social_vlm_interaction.py --ros-args \
+  --params-file "$(ros2 pkg prefix social_perception)/share/social_perception/config/vlm_dwa_vlm.yaml" \
+  -p enable_vlm:=true \
+  -p mock_vlm:=false
+
+# RL
+ros2 launch social_rl rl_agent.launch.py \
+  model_path:=/home/hung/social_rl_runs/son/final_model.zip \
+  sim:=false localization:=true people:=perception rviz:=true mock_fixed_waiting:=false
+
+# DWB
+ros2 launch linorobot2_navigation vlm_dwa_baseline.launch.py \
+  map:=/home/hung/vlm_rl_group/linorobot2_navigation/maps/map_real_vlm_rl.yaml \
+  rviz:=true
+```
