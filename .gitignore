@@ -1,0 +1,30 @@
+log
+build
+install
+.vscode/.env
+.env
+__pycache__/
+*.pyc
+.env
+
+CLAUDE.md
+Saved_Model/
+.vscode/
+*.orig
+unsloth_compiled_cache/
+
+# Models & Weights
+*.pt
+*.pth
+*.onnx
+*.bin
+*.safetensors
+*_openvino_model/
+vlm*4bit*/
+
+# Datasets & Recordings
+vlm_dataset/
+recordings/
+
+# Local IDE/Agent cache
+.continue/

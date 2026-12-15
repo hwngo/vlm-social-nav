@@ -1,0 +1,24 @@
+social_vlm_interaction:
+  ros__parameters:
+    use_sim_time: false
+    enable_vlm: false
+    mock_vlm: true
+    mock_response: 'left'
+    rgb_topic: /camera/color/image_raw
+    observations_topic: /people_observations
+    people_topic: /people/tracks
+    states_topic: /social_perception/vlm_person_states
+    labelled_scene_topic: /social_perception/vlm_input_image
+    vlm_adapter_path: ""
+    vlm_base_model: /home/hung/vlm_rl_group/vlmdwa-v1-4bit-70.84%
+    vlm_load_in_4bit: true
+    vlm_require_cuda: true
+    vlm_device: cuda:0
+    vlm_max_new_tokens: 16
+    vlm_min_pixels: 3136
+    vlm_max_pixels: 200704
+    inference_interval_s: 2.0
+    vlm_frame_count: 4
+    vlm_frame_interval_s: 0.5
+    sync_cache_size: 12
+    state_prompt: "Classify the navigation direction around the people in this video as 'left' or 'right'. Return ONLY 'left' or 'right'."
