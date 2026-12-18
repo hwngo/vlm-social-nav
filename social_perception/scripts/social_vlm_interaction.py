@@ -11,7 +11,7 @@ Workflow & Design Decisions:
 1. Grounding & Identity Binding:
    Each detected track is assigned a distinct bounding-box color (e.g. "green",
    "blue") and a label 'ID <id> (<color>)' rendered on the frame.  The VLM model
-   returns {"color": "<name>", "state": "<state>"} — the color is the primary
+   returns [color, state] pairs — the color is the primary
    grounding key that maps back to a stable ByteTrack track_id / person_id.
 2. Sim-Time Rolling Buffer:
    Maintains a 4-frame rolling buffer strictly sampled at fixed intervals (default
@@ -22,7 +22,7 @@ Workflow & Design Decisions:
 4. Video-Structure Qwen Inference & Token Confidence:
    Frames are packaged as a single temporal video sequence for Qwen2-VL.
    Geometric-mean token probability is computed from output logits and stored in
-   the raw JSON response for diagnostics.
+   the per-person ROS message; the raw list response stays unchanged.
 5. Deterministic Safety Contract:
    Output topic ``/social_perception/vlm_person_states`` carries semantic labels only
    (e.g., 'talking', 'crossing').  Position, velocity, and costmap geometry remain
@@ -71,14 +71,13 @@ COLOR_NAMES = ['green', 'blue', 'red', 'yellow', 'pink']
 
 DEFAULT_PROMPT_TEXT = (
     "For each colored bounding box (red, green, blue, yellow, pink) in this video, "
-    "classify the person's state as 'waiting' or 'talking'. "
+    "classify the person's state as 'waiting', 'talking', or 'walking'. "
     "Return ONLY a 2D list with one [color, state] pair per box."
 )
 
-# Regex that locates the value of a "state" key inside a JSON object so we can
-# calculate per-state token confidence from model logits.
+# Match each list pair so only the generated state tokens contribute to confidence.
 STATE_VALUE_PATTERN = re.compile(
-    r'"state"\s*:\s*"(?P<state>[a-zA-Z_]+)"',
+    r'\[\s*"[^"\\]*"\s*,\s*"(?P<state>[a-zA-Z_]+)"\s*\]',
     re.IGNORECASE,
 )
 
@@ -236,6 +235,7 @@ class QwenLoraBackend:
                 if idx < max_scored_index and tok_end > state_start and tok_start < state_end
             ]
             if not state_token_indices:
+                state_confidences.append((match.group('state').lower(), 0.0))
                 continue
 
             token_log_probs = []
@@ -251,32 +251,10 @@ class QwenLoraBackend:
 
         return state_confidences
 
-    @staticmethod
-    def _add_confidences_to_response(
-        response: str,
-        state_confidences: List[Tuple[str, float]],
-    ) -> str:
-        """Inject calibrated token confidence into JSON objects in the response text."""
-        json_start = response.find('[')
-        json_end = response.rfind(']')
-        if json_start < 0 or json_end < json_start:
-            return response.strip()
-
-        try:
-            payload = json.loads(response[json_start:json_end + 1])
-        except (TypeError, ValueError, json.JSONDecodeError):
-            return response.strip()
-        if not isinstance(payload, list):
-            return response.strip()
-
-        for item, (scored_state, confidence) in zip(payload, state_confidences):
-            if isinstance(item, dict) and str(item.get('state', '')).lower() == scored_state:
-                item['confidence'] = round(float(confidence), 4)
-
-        return json.dumps(payload, ensure_ascii=False)
-
-    def infer(self, bgr_images: List[np.ndarray], prompt: str) -> str:
-        """Run temporal video inference on 4 oldest-to-newest frames."""
+    def infer(
+        self, bgr_images: List[np.ndarray], prompt: str,
+    ) -> Tuple[str, List[Tuple[str, float]]]:
+        """Return the raw list response and per-state token probabilities separately."""
         from PIL import Image as PilImage
 
         video_frames = [
@@ -335,14 +313,14 @@ class QwenLoraBackend:
             generated_ids,
             skip_special_tokens=True,
             clean_up_tokenization_spaces=False,
-        )[0].strip()
+        )[0]
 
         state_confidences = self._state_token_confidences(
             generated_ids[0],
             generation_output.scores,
             decoded_response,
         )
-        return self._add_confidences_to_response(decoded_response, state_confidences)
+        return decoded_response.strip(), state_confidences
 
 
 class SocialVlmInteraction(Node):
@@ -419,35 +397,12 @@ class SocialVlmInteraction(Node):
         The default prompt uses color as a stable identity across the four frames,
         so publish_state_result can recover each track_id / person_id unambiguously.
         """
-        # --- Old object-based prompt (kept for reference) ---
-        # default_prompt = (
-        #     'You are given 4 sequential images from the same short video clip in temporal order '
-        #     '(frame 1 -> frame 4).\n'
-        #     'Each person is marked by a colored bounding box.\n'
-        #     'The bounding-box color consistently identifies the same person across all 4 frames.\n'
-        #     'The possible bounding-box colors are red, green, blue, yellow, and magenta.\n'
-        #     'Examine all 4 images together as one temporal sequence.\n'
-        #     'Track each person by their bounding-box color and assign exactly one state to that color.\n'
-        #     'STATE DEFINITIONS\n'
-        #     '\n'
-        #     '- "walking": a person who is moving.\n'
-        #     '- "waiting": a person who remains approximately stationary.\n'
-        #     '- "talking": a person interacting or conversing with another person.\n'
-        #     '\n'
-        #     'Determine the state from movement trajectory across the sequence, not from a single frame.\n'
-        #     'Return only a JSON array with one object per person present in the clip.\n'
-        #     'The array must contain one or two objects, matching the number of people present.\n'
-        #     'Each object must contain exactly two fields: "color" and "state".\n'
-        #     'Use the lowercase bounding-box color as "color" and one of '
-        #     '"walking", "waiting", or "talking" as "state".\n'
-        #     'Do not include explanations, Markdown, or any additional fields.'
-        # )
         default_prompt = DEFAULT_PROMPT_TEXT
 
         for name, value in {
             'enable_vlm': True,
             'mock_vlm': True,
-            'mock_response': '[{"color": "red", "state": "waiting"}]',
+            'mock_response': '[["red", "waiting"]]',
             'rgb_topic': '/camera/color/image_raw',
             'observations_topic': '/people_observations',
             'people_topic': '/people/tracks',
@@ -697,17 +652,18 @@ class SocialVlmInteraction(Node):
                 continue
 
             t_start = time.monotonic()
+            state_confidences = []
             if self.mock_vlm:
                 raw_response = self.mock_response
             else:
                 try:
-                    raw_response = self.backend.infer(job.images, self.prompt)
+                    raw_response, state_confidences = self.backend.infer(job.images, self.prompt)
                 except Exception as err:
                     raw_response = f'Inference Error: {err}'
                     self.get_logger().error(f'VLM inference exception: {err}')
 
             latency = time.monotonic() - t_start
-            self.publish_state_result(job, raw_response)
+            self.publish_state_result(job, raw_response, state_confidences)
             self.get_logger().info(f'VLM latency = {latency:.2f} s')
 
             with self.lock:
@@ -715,7 +671,7 @@ class SocialVlmInteraction(Node):
 
     @staticmethod
     def _parse_json_array(response: str) -> list:
-        """Extract the first JSON array from a model response string."""
+        """Extract the list of [color, state] pairs from a model response."""
         start = response.find('[')
         end = response.rfind(']')
         if start < 0 or end < start:
@@ -726,24 +682,15 @@ class SocialVlmInteraction(Node):
             return []
         return payload if isinstance(payload, list) else []
 
-    def publish_state_result(self, job: SceneWork, raw_response: str) -> None:
-        """Parse color+state pairs from the model and map to stable ByteTrack identities.
-
-        The fine-tuned Qwen2-VL model returns objects like {"color": "green", "state": "talking"}.
-        The color is the grounding key rendered on every bounding box label.  This method
-        looks up the color in the palette map to recover track_id and person_id, then
-        publishes VlmPersonStates so that semantic_fusion.py can join them via person_id.
-
-        Fallback: any tracked person whose color is absent in the model response is published
-        with state="unknown", which semantic_fusion ignores.
-        """
+    def publish_state_result(
+        self, job: SceneWork, raw_response: str,
+        state_confidences: Optional[List[Tuple[str, float]]] = None,
+    ) -> None:
+        """Ground [color, state] pairs to tracker IDs and publish token confidence."""
         # Build a color -> identity lookup from the job's rendered palette.
         color_map: Dict[str, TrackIdentity] = {
             item.color_name.lower(): item for item in job.signature
         }
-        # Also support numeric ID as a secondary fallback in case the model uses it.
-        id_map: Dict[int, TrackIdentity] = {item.track_id: item for item in job.signature}
-
         output = VlmPersonStates()
         output.header = job.observation_header
         output.inference_stamp = self.get_clock().now().to_msg()
@@ -751,7 +698,7 @@ class SocialVlmInteraction(Node):
 
         self.get_logger().info(
             f'VLM raw: {raw_response!r} | '
-            f'ids={list(id_map.keys())} colors={list(color_map.keys())}')
+            f'ids={[item.track_id for item in job.signature]} colors={list(color_map.keys())}')
 
         resolved_tracks: Set[int] = set()
 
@@ -771,40 +718,23 @@ class SocialVlmInteraction(Node):
                 f'from frame {output.header.stamp.sec}.{output.header.stamp.nanosec:09d}')
             return
 
-        for item in self._parse_json_array(raw_response):
-            identity: Optional[TrackIdentity] = None
-            state = ''
+        for index, item in enumerate(self._parse_json_array(raw_response)):
+            if not isinstance(item, list) or len(item) != 2:
+                continue
+            color_key = str(item[0]).strip().lower()
+            state = str(item[1]).strip().lower()
+            identity = color_map.get(color_key)
+            if (state not in ('walking', 'waiting', 'talking') or identity is None
+                    or identity.track_id in resolved_tracks):
+                continue
+
+            # Token confidence changes social-zone size downstream. Keep it out
+            # of the model's [color, state] output and match by pair order/state.
             confidence = 0.0
-
-            if isinstance(item, list) and len(item) >= 2:
-                color_key = str(item[0]).strip().lower()
-                state = str(item[1]).strip().lower()
-                identity = color_map.get(color_key)
-                if identity is None:
-                    try:
-                        identity = id_map.get(int(color_key))
-                    except (TypeError, ValueError):
-                        pass
-            # --- Old dict-based parsing (kept for reference) ---
-            # elif isinstance(item, dict):
-            #     state = str(item.get('state', '')).strip().lower()
-            #     id_val = item.get('ID', item.get('id'))
-            #     if id_val is not None:
-            #         try:
-            #             identity = id_map.get(int(id_val))
-            #         except (TypeError, ValueError):
-            #             identity = color_map.get(str(id_val).strip().lower())
-            #     if identity is None and 'color' in item:
-            #         identity = color_map.get(str(item['color']).strip().lower())
-            #     try:
-            #         confidence = min(1.0, max(0.0, float(item.get('confidence', 0.0))))
-            #     except (TypeError, ValueError):
-            #         confidence = 0.0
-            else:
-                continue
-
-            if not state or identity is None or identity.track_id in resolved_tracks:
-                continue
+            if state_confidences and index < len(state_confidences):
+                scored_state, score = state_confidences[index]
+                if scored_state == state:
+                    confidence = min(1.0, max(0.0, float(score)))
 
             person_state = VlmPersonState()
             person_state.track_id = int(identity.track_id)

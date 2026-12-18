@@ -419,6 +419,118 @@ class VlmBackend:
         return answer
 
 
+class PersonMotionKalman:
+    """Estimate planar motion in a fixed frame at RGB measurement timestamps."""
+
+    def __init__(
+        self, xy, stamp, position_std=0.10,
+        acceleration_std=1.5, gate_squared=9.21,
+        max_speed=3.0,
+    ):
+        # State units: x/y in metres, vx/vy in metres per second.
+        self.state = np.array(
+            [xy[0], xy[1], 0.0, 0.0], dtype=np.float64)
+
+        # Initial velocity is unknown, rather than known to be zero.
+        self.covariance = np.diag([
+            position_std ** 2,
+            position_std ** 2,
+            1.0,
+            1.0,
+        ])
+
+        self.stamp = float(stamp)
+        self.position_variance = float(position_std) ** 2
+        self.acceleration_variance = float(acceleration_std) ** 2
+        self.gate_squared = float(gate_squared)
+        self.max_speed = float(max_speed)
+
+    def update(self, xy, stamp):
+        """Accept a new measurement; rejected samples do not advance state."""
+        stamp = float(stamp)
+        measurement = np.asarray(xy, dtype=np.float64)
+
+        if (
+            measurement.shape != (2,)
+            or not np.isfinite(measurement).all()
+            or not math.isfinite(stamp)
+        ):
+            return False
+
+        dt = stamp - self.stamp
+        if dt <= 1e-3:
+            # Do not count duplicate or out-of-order frames as new evidence.
+            return False
+
+        transition = np.array([
+            [1.0, 0.0, dt, 0.0],
+            [0.0, 1.0, 0.0, dt],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ])
+
+        # Piecewise constant random acceleration over this interval.
+        acceleration_input = np.array([
+            [0.5 * dt * dt, 0.0],
+            [0.0, 0.5 * dt * dt],
+            [dt, 0.0],
+            [0.0, dt],
+        ])
+        process_noise = (
+            self.acceleration_variance
+            * acceleration_input @ acceleration_input.T
+        )
+
+        predicted_state = transition @ self.state
+        predicted_covariance = (
+            transition @ self.covariance @ transition.T + process_noise
+        )
+
+        observation = np.array([
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+        ])
+        measurement_noise = np.eye(2) * self.position_variance
+
+        innovation = measurement - observation @ predicted_state
+        innovation_covariance = (
+            observation @ predicted_covariance @ observation.T
+            + measurement_noise
+        )
+
+        distance_squared = float(
+            innovation @ np.linalg.solve(
+                innovation_covariance, innovation)
+        )
+        if distance_squared > self.gate_squared:
+            return False
+
+        gain = np.linalg.solve(
+            innovation_covariance,
+            observation @ predicted_covariance,
+        ).T
+        corrected_state = predicted_state + gain @ innovation
+
+        if np.linalg.norm(corrected_state[2:]) > self.max_speed:
+            return False
+
+        # Joseph form keeps covariance numerically well behaved.
+        identity_minus_gain = np.eye(4) - gain @ observation
+        corrected_covariance = (
+            identity_minus_gain
+            @ predicted_covariance
+            @ identity_minus_gain.T
+            + gain @ measurement_noise @ gain.T
+        )
+
+        self.state = corrected_state
+        self.covariance = (
+            corrected_covariance + corrected_covariance.T
+        ) * 0.5
+        self.stamp = stamp
+        return True
+
+
 class SocialVlmPerception(Node):
     def __init__(self):
         super().__init__('social_vlm_perception')
@@ -440,6 +552,26 @@ class SocialVlmPerception(Node):
             self.get_parameter('duplicate_merge_distance').value)
         self.track_timeout = float(self.get_parameter('tracking_timeout').value)
         self.velocity_alpha = float(self.get_parameter('velocity_smoothing').value)
+        self.use_motion_kalman = bool(
+            self.get_parameter('use_motion_kalman').value)
+
+        self.motion_position_std = float(
+            self.get_parameter('motion_position_std_m').value)
+        self.motion_acceleration_std = float(
+            self.get_parameter('motion_acceleration_std_mps2').value)
+        self.motion_gate_squared = float(
+            self.get_parameter('motion_gate_squared').value)
+        self.motion_max_speed = float(
+            self.get_parameter('motion_max_speed_mps').value)
+
+        for name, value in (
+            ('motion_position_std_m', self.motion_position_std),
+            ('motion_acceleration_std_mps2', self.motion_acceleration_std),
+            ('motion_gate_squared', self.motion_gate_squared),
+            ('motion_max_speed_mps', self.motion_max_speed),
+        ):
+            if not math.isfinite(value) or value <= 0.0:
+                raise ValueError(f'{name} must be finite and > 0')
         self.robot_frame = str(self.get_parameter('robot_frame').value)
         self.max_odom_age = float(self.get_parameter('maximum_odom_age').value)
         self.prediction_horizon = float(
@@ -679,6 +811,20 @@ class SocialVlmPerception(Node):
             'duplicate_merge_distance': 0.6,
             'tracking_timeout': 6.0,
             'velocity_smoothing': 0.35,
+            # Enable planar Kalman motion estimation; false preserves legacy EMA.
+            'use_motion_kalman': False,
+            # Metres, finite > 0. Expected XY measurement standard deviation.
+            # Larger values trust RGB-D positions less.
+            'motion_position_std_m': 0.10,
+            # m/s^2, finite > 0. Expected acceleration variation.
+            # Larger values follow turns/stops faster but allow noisier velocity.
+            'motion_acceleration_std_mps2': 1.5,
+            # Dimensionless squared innovation gate, finite > 0.
+            # Larger values accept larger measurement deviations.
+            'motion_gate_squared': 9.21,
+            # m/s, finite > 0. Reject updates implying excessive person speed.
+            # This is a perception plausibility threshold, not a robot speed limit.
+            'motion_max_speed_mps': 3.0,
             'robot_frame': 'base_link',
             'odom_topic': '/odom',
             'maximum_odom_age': 0.2,
@@ -1501,7 +1647,40 @@ class SocialVlmPerception(Node):
                 if track_id is None:
                     continue
                 previous_track = self.tracks.get(track_id)
-                velocity = self.track_velocity(track_id, point, stamp_value)
+                motion_filter = None
+
+                if self.use_motion_kalman:
+                    # Display IDs can be reused. Do not transfer a filter to another raw ID.
+                    same_identity = (
+                        previous_track is not None
+                        and previous_track.get('source_raw_id') == raw_track_id
+                    )
+                    if same_identity:
+                        motion_filter = previous_track.get('motion_filter')
+
+                    if motion_filter is None:
+                        motion_filter = PersonMotionKalman(
+                            point[:2],
+                            stamp_value,
+                            position_std=self.motion_position_std,
+                            acceleration_std=self.motion_acceleration_std,
+                            gate_squared=self.motion_gate_squared,
+                            max_speed=self.motion_max_speed,
+                        )
+                    elif not motion_filter.update(point[:2], stamp_value):
+                        self.get_logger().warn(
+                            f'Rejected motion measurement for track {track_id}',
+                            throttle_duration_sec=2.0,
+                        )
+                        # Do not publish this as a fresh valid 3-D observation.
+                        # The existing missing-track path retains the last accepted state.
+                        continue
+
+                    state = motion_filter.state
+                    point = (float(state[0]), float(state[1]), point[2])
+                    velocity = (float(state[2]), float(state[3]), 0.0)
+                else:
+                    velocity = self.track_velocity(track_id, point, stamp_value)
 
                 keypoints_2d, keypoints_3d, points_3d = self.localize_keypoints(
                     pose_keypoints, depth_image, image.shape, transform)
@@ -1517,6 +1696,8 @@ class SocialVlmPerception(Node):
                     'point': point,
                     'velocity': velocity,
                     'stamp': stamp_value,
+                    'motion_filter': motion_filter,
+                    'source_raw_id': raw_track_id,
                     'orientation_valid': orientation_valid,
                     'body_yaw_rad': 0.0 if body_yaw is None else body_yaw,
                     'orientation_flip_votes': orientation_flip_votes,

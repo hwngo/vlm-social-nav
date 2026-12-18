@@ -3,7 +3,7 @@ social_vlm_interaction:
     use_sim_time: false
     enable_vlm: false
     mock_vlm: true
-    mock_response: '[{"color": "red", "state": "waiting"}]'
+    mock_response: '[["red", "waiting"]]'
     rgb_topic: /camera/color/image_raw
     observations_topic: /people_observations
     people_topic: /people/tracks
@@ -13,7 +13,7 @@ social_vlm_interaction:
     # Newest labelled frame sent to Qwen; inspect this before trusting output.
     labelled_scene_topic: /social_perception/vlm_input_image
     vlm_adapter_path: ""
-    vlm_base_model: /home/hung/vlm_rl_group/qwen-v3-4bit-94.29%-nb
+    vlm_base_model: /home/hung/vlm_rl_group/vlmrl-4bit-98.88%-nb-ver2
     vlm_load_in_4bit: true
     vlm_require_cuda: true
     # Keep every FP4/NF4 visual-merger layer on one GPU; do not CPU-offload it.
@@ -29,9 +29,5 @@ social_vlm_interaction:
     vlm_frame_count: 4
     vlm_frame_interval_s: 0.5
     sync_cache_size: 12
-    # This wording matches the color + state fine-tune contract. The runtime
-    # maps each returned color to a visible ByteTrack ID in the newest frame.
-    # Commented out to use DEFAULT_PROMPT_TEXT from social_vlm_interaction.py;
-    # uncomment or pass state_prompt:="..." via CLI when testing custom prompts.
-    # state_prompt: >
-    #   You are given 4 sequential images from the same short video clip in temporal order (frame 1 → frame 4).\nEach person is marked by a colored bounding box.\nThe bounding-box color consistently identifies the same person across all 4 frames.\nThe possible bounding-box colors are red, green, blue, yellow, and magenta.\nExamine all 4 images together as one temporal sequence.\nTrack each person by their bounding-box color and assign exactly one state to that color.\nSTATE DEFINITIONS\n\n- "walking": a person who is moving.\n- "waiting": a person who remains approximately stationary.\n- "talking": a person interacting or conversing with another person.\n\nDetermine the state from the movement trajectory across the sequence, not from a single frame.\nReturn only a JSON array with one object per person present in the clip.\nThe array must contain one or two objects, matching the number of people present.\nEach object must contain exactly two fields: "color" and "state".\nUse the lowercase bounding-box color as "color" and one of "walking", "waiting", or "talking" as "state".\nDo not include explanations, Markdown, or any additional fields.
+    # Uses DEFAULT_PROMPT_TEXT: a 2D list of [color, state] pairs.
+    # Override state_prompt only with a prompt requesting the same list format.

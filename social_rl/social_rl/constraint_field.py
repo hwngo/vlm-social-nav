@@ -154,9 +154,13 @@ class ConstraintFieldConfig:
 
 
 def _factor(confidence: float, config: ConstraintFieldConfig) -> float:
-    """1 + a*(1-c). c is the situation confidence; ground truth is 1.0 -> 1.0."""
-    c = min(1.0, max(0.0, float(confidence)))
-    return 1.0 + config.expansion_a * (1.0 - c)
+    """Temporarily use confidence 1.0 for the minimum region size."""
+    # Test override: disable confidence-driven expansion for RL and RViz.
+    # Keep the measured confidence on each zone for inspection; only size is
+    # overridden. Geometry and velocity can still change the region size.
+    # c = min(1.0, max(0.0, float(confidence)))
+    # return 1.0 + config.expansion_a * (1.0 - c)
+    return 1.0
 
 
 def _passing_sigmas(speed: float, factor: float, config: ConstraintFieldConfig):
@@ -390,7 +394,9 @@ def compile_zones(people, config: ConstraintFieldConfig, *,
                 factor, config)
             orientation = person.facing
 
-        elif scene_type == 'passing' or moving:
+        elif scene_type in ('passing', 'walking'):
+            # Only build a directional walking/passing ellipse when VLM (or sim)
+            # confirms that state; unlabelled detections fall through to `base`.
             sigma_h, sigma_s, sigma_r = _passing_sigmas(speed, factor, config)
             orientation = (math.atan2(person.vy, person.vx) if moving
                            else person.facing)

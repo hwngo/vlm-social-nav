@@ -361,6 +361,24 @@ class EnvConfig:
         return asdict(self)
 
     @classmethod
+    def from_deployment_dict(cls, values: dict) -> 'EnvConfig':
+        """Load runtime settings from checkpoints with walking curricula."""
+        # These keys only place simulated actors/routes during episode reset.
+        # Deployment uses live tracks and goals, so they do not affect policy
+        # inputs or motion limits. Keep from_dict strict for all other keys
+        # and for training, where silently dropping a curriculum is incorrect.
+        walking_curriculum_keys = {
+            'walking_routes', 'walking_yaw_noise', 'walking_map',
+            'walking_path_clearance', 'walking_categories', 'walking_meet_time',
+            'walking_robot_speed', 'walking_max_lead', 'walking_after_meet',
+            'walking_goal_clearance', 'walking_max_tries',
+        }
+        return cls.from_dict({
+            key: value for key, value in values.items()
+            if key not in walking_curriculum_keys
+        })
+
+    @classmethod
     def from_dict(cls, values: dict) -> 'EnvConfig':
         known = {f for f in cls.__dataclass_fields__}
         unknown = set(values) - known
@@ -661,6 +679,7 @@ class PerceptionBridge:
         self.odom = None
         self.people_transform_valid = True
         self.constraint_field = None
+        self.last_people = []
         if subscribe_motion:
             node.create_subscription(LaserScan, env_config.scan_topic,
                                      self._on_scan, sensor_qos)
@@ -861,6 +880,7 @@ class PerceptionBridge:
         self._memory.clear()
         self._vlm_states.clear()
         self.constraint_field = None
+        self.last_people = []
 
     def deployment_constraint_field(self):
         """Compile the live deploy field without requiring a navigation
@@ -895,6 +915,7 @@ class PerceptionBridge:
             self.people_transform_valid = True
         now = self._node.get_clock().now().nanoseconds * 1e-9
         people = self._memory.remember(people, goal_transform, now)
+        self.last_people = people
         field = compile_zones(people, self._observation.constraint_field)
         self.constraint_field = field
         return field

@@ -36,6 +36,20 @@ social_vlm_perception:
     # reissues their id and makes downstream tracking flicker.
     tracking_timeout: 6.0
     velocity_smoothing: 0.35
+    # Enable planar Kalman motion estimation; false preserves legacy EMA.
+    use_motion_kalman: true
+    # Metres, finite > 0. Expected XY measurement standard deviation.
+    # Larger values trust RGB-D positions less.
+    motion_position_std_m: 0.10
+    # m/s^2, finite > 0. Expected acceleration variation.
+    # Larger values follow turns/stops faster but allow noisier velocity.
+    motion_acceleration_std_mps2: 1.5
+    # Dimensionless squared innovation gate, finite > 0.
+    # Larger values accept larger measurement deviations.
+    motion_gate_squared: 9.21
+    # m/s, finite > 0. Reject updates implying excessive person speed.
+    # This is a perception plausibility threshold, not a robot speed limit.
+    motion_max_speed_mps: 3.0
     robot_frame: base_link
     odom_topic: /odom
     maximum_odom_age: 0.2

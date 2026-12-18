@@ -126,7 +126,7 @@ class SocialRlAgent(Node):
                 f'observation layout these weights expect.')
         with open(config_path, 'r') as handle:
             saved = yaml.safe_load(handle) or {}
-        self._env_config = EnvConfig.from_dict(saved.get('env', {}))
+        self._env_config = EnvConfig.from_deployment_dict(saved.get('env', {}))
         goal_frame_override = str(
             self.get_parameter('goal_frame_override').value)
         if goal_frame_override:
@@ -135,7 +135,7 @@ class SocialRlAgent(Node):
             self.get_parameter('people_topic_override').value)
         if people_topic_override:
             self._env_config.people_topic = people_topic_override
-        self._observation_config = ObservationConfig.from_dict(
+        self._observation_config = ObservationConfig.from_deployment_dict(
             saved.get('observation', {}))
         # Only the arrival radius is read, not the whole reward block: the
         # reward shapes training and takes no part in the control loop.

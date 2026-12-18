@@ -29,7 +29,7 @@ the goal come from somewhere else entirely.
 """
 
 import math
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 
 import numpy as np
 
@@ -99,6 +99,17 @@ class ObservationConfig:
         values = asdict(self)
         values['constraint_field'] = self.constraint_field.to_dict()
         return values
+
+    @classmethod
+    def from_deployment_dict(cls, values: dict) -> 'ObservationConfig':
+        """Load checkpoint inputs with reduced walking-size speed sensitivity."""
+        config = cls.from_dict(values)
+        # Deployment tuning: 0.2 m of forward sigma per 1 m/s, down from 0.5.
+        # Override the saved gain as well so existing checkpoints use it. This
+        # reduces walking/passing region growth by 60%, without changing the
+        # measured velocity, base distance, grid layout, or robot speed limits.
+        return replace(config, constraint_field=replace(
+            config.constraint_field, speed_gain_k=0.2))
 
     @classmethod
     def from_dict(cls, values: dict) -> 'ObservationConfig':
