@@ -26,5 +26,8 @@ vlm*4bit*/
 vlm_dataset/
 recordings/
 
+# Local datasets, trained checkpoints and imported source snapshots.
+/artifacts/
+
 # Local IDE/Agent cache
 .continue/

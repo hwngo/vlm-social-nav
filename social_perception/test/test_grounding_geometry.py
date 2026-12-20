@@ -77,9 +77,12 @@ class GroundingGeometryTest(unittest.TestCase):
         self.assertAlmostEqual(zone.y_m, 0.0)
         self.assertAlmostEqual(zone.separation_m, 1.5)
         self.assertAlmostEqual(zone.yaw_rad, math.atan2(0.9, 1.2))
-        self.assertAlmostEqual(zone.front_semi_axis_m, 0.525)
-        self.assertAlmostEqual(zone.rear_semi_axis_m, 0.525)
-        self.assertAlmostEqual(zone.left_semi_axis_m, 0.175)
+        # factor = 1 + 0.5*(1 - 0.9) = 1.05;
+        # front/rear sigma = 1.05*(1.5 + 0.5)/3 = 0.7 m, side = 0.7/3.
+        self.assertAlmostEqual(zone.front_semi_axis_m, 0.7)
+        self.assertAlmostEqual(zone.rear_semi_axis_m, 0.7)
+        self.assertAlmostEqual(zone.left_semi_axis_m, 0.7 / 3.0)
+        self.assertAlmostEqual(zone.right_semi_axis_m, 0.7 / 3.0)
         self.assertEqual(self.node.zone_cost(0.0, 0.0, zone), 90)
 
     def test_contours_follow_weighted_cost_for_pair_and_crossing(self):

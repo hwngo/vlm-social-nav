@@ -388,6 +388,26 @@ class EnvConfig:
                 f'Valid keys: {sorted(known)}')
         return cls(**values)
 
+    @classmethod
+    def from_deployment_dict(cls, values: dict) -> 'EnvConfig':
+        """Read a walking checkpoint without its Gazebo episode-sampler keys.
+
+        These keys choose simulated walking routes and actor spawn geometry.
+        They do not enter the real robot observation, action scaling, or TF.
+        All other keys stay strictly validated by from_dict().
+        """
+        walking_sampler_keys = {
+            'walking_after_meet', 'walking_categories',
+            'walking_goal_clearance', 'walking_map', 'walking_max_lead',
+            'walking_max_tries', 'walking_meet_time',
+            'walking_path_clearance', 'walking_robot_speed',
+            'walking_routes', 'walking_yaw_noise',
+        }
+        return cls.from_dict({
+            key: value for key, value in values.items()
+            if key not in walking_sampler_keys
+        })
+
 
 def yaw_to_quaternion(yaw: float):
     return (0.0, 0.0, math.sin(yaw / 2.0), math.cos(yaw / 2.0))

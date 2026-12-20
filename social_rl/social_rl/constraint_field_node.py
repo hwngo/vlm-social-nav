@@ -14,20 +14,16 @@ from visualization_msgs.msg import MarkerArray
 import yaml
 
 from social_rl.constraint_field import (ConstraintField, Zone, ZoneSample,
-                                        _waiting_sigmas, compile_zones)
+                                        _waiting_sigmas)
 from social_rl.field_markers import FieldMarkerRenderer
 from social_rl.field_transport import field_to_json
-from social_rl.ground_truth import GroundTruthPeople
 from social_rl.observation import ObservationConfig
 from social_rl.ros_interface import (EnvConfig, PerceptionBridge,
                                      inverse_transform_point,
-                                     quaternion_to_yaw, rotate_vector,
-                                     transform_point)
+                                     quaternion_to_yaw, transform_point)
 
 
-ZONE_RETENTION_SECONDS = 1.0
-WALKING_RETENTION_SECONDS = 5.0
-WALKING_CAMERA_TIMEOUT_SECONDS = 0.6
+ZONE_RETENTION_SECONDS = 10.0
 
 
 def _config_path(model_path: str, configured_path: str) -> str:
@@ -85,13 +81,12 @@ class LockedTalkingField:
 
     def try_lock(self, field, goal_to_robot, now: float,
                  observed_at=None) -> bool:
-        """Store the first hard talking or soft waiting zone in the fixed goal frame."""
+        """Store the first hard talking pair in the fixed goal frame."""
         if self.locked:
             return False
         locked_zone = next((
             zone for zone in field.zones
-            if (zone.scene_type == 'talking' and zone.hardness == 'hard')
-            or (zone.scene_type == 'waiting' and zone.hardness == 'soft')), None)
+            if zone.scene_type == 'talking' and zone.hardness == 'hard'), None)
         if locked_zone is None:
             return False
         if observed_at is not None:
@@ -152,118 +147,29 @@ class LockedTalkingField:
         return self._locked
 
 
-class WalkingHybridTracker:
-    """Follow walking people live in camera, then coast for 5 s after loss."""
+def recent_person_field(field, observed_at=None, now=None,
+                        retention_seconds=ZONE_RETENTION_SECONDS,
+                        moving_max_age_seconds=1.0):
+    """Keep personal zones only while their camera observations are recent.
 
-    def __init__(self, goal_frame: str, robot_frame: str,
-                 retention_seconds: float = WALKING_RETENTION_SECONDS,
-                 camera_timeout_seconds: float = WALKING_CAMERA_TIMEOUT_SECONDS):
-        self._goal_frame = goal_frame
-        self._robot_frame = robot_frame
-        self._retention_seconds = float(retention_seconds)
-        self._camera_timeout = float(camera_timeout_seconds)
-        self._entries = {}
-
-    def is_coasting(self, now: float) -> bool:
-        """Whether a walking snapshot is in its post-camera retention window."""
-        return any(
-            self._camera_timeout < float(now) - entry['last_seen'] < self._retention_seconds
-            for entry in self._entries.values()
-        )
-
-    def apply(
-        self, candidate, people, goal_to_robot,
-        observed_at, now: float, measurement_stamp=None,
-    ):
-        """Return walking predictions up to 5 s from the last RGB detection."""
-        now_f = float(now)
-        self._entries = {
-            tid: entry for tid, entry in self._entries.items()
-            if -0.25 <= (now_f - entry['last_seen']) < self._retention_seconds
-        }
-
-        live_zones = []
-        for zone in candidate.zones:
-            if zone.scene_type not in ('passing', 'walking'):
-                live_zones.append(zone)
-                continue
-            track_id = str(zone.track_ids[0]) if zone.track_ids else ''
-            last_seen = observed_at.get(track_id) if track_id else None
-            previous_entry = self._entries.get(track_id) if track_id else None
-
-            valid_measurement = (
-                measurement_stamp is not None
-                and last_seen is not None
-                and abs(float(measurement_stamp) - float(last_seen)) < 1e-6
-                and -0.25 <= now_f - float(measurement_stamp) < self._retention_seconds
-            )
-            new_measurement = (
-                valid_measurement
-                and (
-                    previous_entry is None
-                    or float(measurement_stamp) > previous_entry['snapshot_at']
-                )
-            )
-            if not new_measurement:
-                continue
-
-            zone_odom = _transform_field(
-                replace(candidate, zones=(zone,)),
-                goal_to_robot, self._goal_frame, inverse=True).zones[0]
-            person = next((p for p in people if str(p.track_id) == track_id), None)
-            vx_odom, vy_odom = (
-                rotate_vector(goal_to_robot, person.vx, person.vy, inverse=True)
-                if person is not None else (0.0, 0.0))
-            self._entries[track_id] = {
-                'zone': zone_odom,
-                'vx': vx_odom,
-                'vy': vy_odom,
-                'snapshot_at': float(measurement_stamp),
-                'last_seen': float(last_seen),
-            }
-
-        for track_id, entry in self._entries.items():
-            dt_coast = max(0.0, now_f - entry['snapshot_at'])
-            shifted_samples = tuple(
-                replace(sample, center=(sample.center[0] + entry['vx'] * dt_coast,
-                                        sample.center[1] + entry['vy'] * dt_coast))
-                for sample in entry['zone'].trajectory_of_zone)
-            shifted_zone = replace(entry['zone'], trajectory_of_zone=shifted_samples)
-            robot_zone = _transform_field(
-                ConstraintField(
-                    timestamp=candidate.timestamp, frame=self._goal_frame,
-                    horizon_steps=1, dt=0.0, zones=(shifted_zone,)),
-                goal_to_robot, self._robot_frame, inverse=False).zones[0]
-            live_zones.append(robot_zone)
-
-        if self.is_coasting(now_f):
-            # Protect the retained walking prediction from semantic relabels
-            # and unrelated waiting/talking/base zones. This filters the field
-            # shared by RL and RViz; it does not filter laser obstacles.
-            live_zones = [zone for zone in live_zones
-                          if zone.scene_type in ('passing', 'walking')]
-        return replace(candidate, zones=tuple(live_zones))
-
-
-def waiting_only_field(field, observed_at=None, now=None,
-                       retention_seconds=ZONE_RETENTION_SECONDS):
-    """Keep VLM-confirmed waiting zones until the camera-loss interval ends.
-
-    A talking constraint is latched because it protects the space between a
-    pair.  A waiting zone belongs to one tracked person, so it remains live and
-    follows the tracker instead of being locked in the odometry frame.
+    Waiting can persist through a longer camera loss. Passing and neutral
+    zones follow a moving track, so old observations must not leave a moving
+    Gaussian at an extrapolated position for the full waiting hold interval.
+    Talking pairs are handled separately by LockedTalkingField.
     """
     def retained(zone):
-        if zone.scene_type != 'waiting':
+        if zone.hardness != 'soft' or not zone.track_ids:
             return False
         if observed_at is None:
             return True
-        stamp = observed_at.get(str(zone.track_ids[0])) if zone.track_ids else None
+        stamp = observed_at.get(str(zone.track_ids[0]))
         if stamp is None:
             return False
-        # Gazebo camera stamps can run slightly ahead of the last /clock tick.
+        # Camera stamps can run slightly ahead of the latest ROS clock tick.
         age = float(now) - float(stamp)
-        return -0.25 <= age < retention_seconds
+        max_age = (retention_seconds if zone.scene_type == 'waiting'
+                   else moving_max_age_seconds)
+        return -0.25 <= age < max_age
 
     return replace(field, zones=tuple(zone for zone in field.zones
                                       if retained(zone)))
@@ -282,9 +188,13 @@ class DeploymentConstraintFieldNode(Node):
         self.declare_parameter('publish_zone_markers', True)
         self.declare_parameter(
             'zone_markers_topic', '/social_rl/zone_markers')
-        # Seconds after the last RGB observation; finite and > 0, default 1.
+        # Seconds after the last RGB observation; finite and > 0, default 10.
         # This holds waiting/talking zones for navigation and RViz, not /people.
         self.declare_parameter('zone_retention_seconds', ZONE_RETENTION_SECONDS)
+        # Seconds after the last RGB observation for passing/neutral personal
+        # zones; finite and > 0, default 1.0. Shorter ages reduce stale zones
+        # around a walking person, but can make them disappear on dropped frames.
+        self.declare_parameter('moving_zone_max_age_seconds', 1.0)
         # Nonempty ROS topic name; default /people_observations. Only actual
         # detections here reset the hold clock, never coasted /people tracks.
         self.declare_parameter('observations_topic', '/people_observations')
@@ -293,6 +203,11 @@ class DeploymentConstraintFieldNode(Node):
             self.get_parameter('zone_retention_seconds').value)
         if not math.isfinite(self._retention_seconds) or self._retention_seconds <= 0.0:
             raise ValueError('zone_retention_seconds must be finite and > 0 s')
+        self._moving_max_age_seconds = float(
+            self.get_parameter('moving_zone_max_age_seconds').value)
+        if (not math.isfinite(self._moving_max_age_seconds)
+                or self._moving_max_age_seconds <= 0.0):
+            raise ValueError('moving_zone_max_age_seconds must be finite and > 0 s')
         observations_topic = str(
             self.get_parameter('observations_topic').value).strip()
         if not observations_topic:
@@ -317,14 +232,15 @@ class DeploymentConstraintFieldNode(Node):
             self.get_parameter('people_topic_override').value)
         if people_topic_override:
             env_config.people_topic = people_topic_override
-        observation_config = ObservationConfig.from_deployment_dict(
+        observation_config = ObservationConfig.from_dict(
             saved.get('observation', {}))
 
         self._env_config = env_config
         self._observation_config = observation_config
 
-        # Mock mode: place a fixed waiting zone on map/odom to test robot avoidance
-        self.declare_parameter('mock_fixed_waiting', True)
+        # Real deployment reads live people. Explicitly enable this only for a
+        # fixed-zone simulation test; otherwise RL would ignore walking people.
+        self.declare_parameter('mock_fixed_waiting', False)
         self.declare_parameter('mock_waiting_x', 2.0)
         self.declare_parameter('mock_waiting_y', 0.0)
         self.declare_parameter('mock_waiting_yaw', math.pi)
@@ -342,15 +258,6 @@ class DeploymentConstraintFieldNode(Node):
             self.get_parameter('mock_waiting_relative_to_start').value)
         self._mock_locked_field = None
 
-        # Mock mode (temporary): override VLM output to `walking` (`passing`)
-        # using YOLO-Pose `facing` + fixed speed to test without finetuned VLM.
-        self.declare_parameter('mock_walking_gt', False)
-        self.declare_parameter('mock_walking_speed', 0.5)
-        self._mock_walking_gt = bool(
-            self.get_parameter('mock_walking_gt').value)
-        self._mock_walking_speed = float(
-            self.get_parameter('mock_walking_speed').value)
-
         # ``people:=ground_truth`` is an explicitly simulation-only launch
         # mode.  It must follow the same Gazebo scenario labels and visibility
         # rules as training/evaluation; routing that topic through the normal
@@ -366,9 +273,11 @@ class DeploymentConstraintFieldNode(Node):
             self.create_subscription(
                 PeopleObservations, observations_topic,
                 self._on_observations, 10)
-        self._ground_truth = (
-            GroundTruthPeople(self, env_config)
-            if self._simulation_ground_truth else None)
+        self._ground_truth = None
+        if self._simulation_ground_truth:
+            # Gazebo messages are unavailable on the real robot.
+            from social_rl.ground_truth import GroundTruthPeople
+            self._ground_truth = GroundTruthPeople(self, env_config)
 
         self._tf_buffer = Buffer()
         self._tf_listener = TransformListener(self._tf_buffer, self)
@@ -383,9 +292,6 @@ class DeploymentConstraintFieldNode(Node):
         self._field_latch = LockedTalkingField(
             env_config.goal_frame, env_config.robot_frame,
             self._retention_seconds)
-        self._walking_tracker = WalkingHybridTracker(
-            env_config.goal_frame, env_config.robot_frame,
-            WALKING_RETENTION_SECONDS, WALKING_CAMERA_TIMEOUT_SECONDS)
         self._field_pub = self.create_publisher(
             String, str(self.get_parameter('field_topic').value), 10)
         self._marker_pub = None
@@ -402,13 +308,14 @@ class DeploymentConstraintFieldNode(Node):
              if self._simulation_ground_truth else
              f'waiting/talking zones retained for '
              f'{self._retention_seconds:.1f} s after camera loss: '
+             f'passing/neutral for {self._moving_max_age_seconds:.1f} s: '
              f'{env_config.people_topic} + '
              f'{env_config.vlm_states_topic} -> '
              f'{self.get_parameter("field_topic").value}'))
 
     def _on_observations(self, message: PeopleObservations):
         # Unlike /people, this message contains detections from the RGB frame
-        # only. Use its camera stamp so coasting cannot restart the hold.
+        # only. Use its camera stamp so coasting cannot restart the 100 s hold.
         stamp = (float(message.header.stamp.sec)
                  + float(message.header.stamp.nanosec) * 1e-9)
         for person in message.people:
@@ -475,11 +382,11 @@ class DeploymentConstraintFieldNode(Node):
                     self._mock_locked_field, goal_to_robot,
                     self._env_config.robot_frame, inverse=False)
                 marker_field = self._mock_locked_field
-            # Hold extension is disabled; locked zones expire after the configured duration.
+            # Disabled indefinite hold extension so locked zones strictly expire after 10s.
             # elif not self._simulation_ground_truth:
             #     self._field_latch.note_observations(self._observed_at, now)
             if not self._mock_fixed_waiting and self._field_latch.expire_if_due(now):
-                # Keep unrelated waiting memory. try_lock() rejects this old
+                # Keep unrelated personal memory. try_lock() rejects this old
                 # pair until the camera actually sees both IDs again.
                 self.get_logger().info(
                     'talking constraint expired after camera-loss retention')
@@ -493,41 +400,16 @@ class DeploymentConstraintFieldNode(Node):
                     field = self._bridge.deployment_constraint_field()
                 elif not self._field_latch.locked:
                     candidate = self._bridge.deployment_constraint_field()
-                    people = self._bridge.last_people
-                    if self._mock_walking_gt:
-                        people = [
-                            replace(
-                                person,
-                                vx=self._mock_walking_speed * math.cos(person.facing),
-                                vy=self._mock_walking_speed * math.sin(person.facing),
-                                scene_type='passing',
-                                scene_confidence=1.0,
-                            )
-                            for person in people
-                        ]
-                        candidate = compile_zones(
-                            people, self._observation_config.constraint_field)
                     goal_to_robot = self._bridge.goal_transform()
-                    people_message = getattr(self._bridge, 'people', None)
-                    measurement_stamp = None
-                    if people_message is not None:
-                        stamp = people_message.header.stamp
-                        measurement_stamp = float(stamp.sec) + float(stamp.nanosec) * 1e-9
-
-                    walking_field = self._walking_tracker.apply(
-                        candidate, people, goal_to_robot,
-                        self._observed_at, now,
-                        measurement_stamp=measurement_stamp,
-                    )
-                    if self._walking_tracker.is_coasting(now):
-                        # Do not let a new waiting/talking latch preempt the
-                        # five-second walking prediction after camera loss.
-                        field = walking_field
-                    elif not self._field_latch.try_lock(
+                    if not self._field_latch.try_lock(
                             candidate, goal_to_robot, now, self._observed_at):
-                        # Walking follows live in camera and coasts 5 s after
-                        # last RGB detection; base follows live detections.
-                        field = walking_field
+                        # Personal zones follow current tracker geometry. Keep
+                        # passing/neutral zones only briefly after their last
+                        # RGB hit; waiting follows its track for longer.
+                        field = recent_person_field(
+                            candidate, self._observed_at, now,
+                            self._retention_seconds,
+                            self._moving_max_age_seconds)
                     else:
                         self.get_logger().info(
                             f'locked new {self._field_latch.scene_type} constraint; holding it until '
