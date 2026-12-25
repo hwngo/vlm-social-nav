@@ -5,7 +5,7 @@ social_vlm_interaction:
     enable_vlm: true
     # Che do mock VLM: khong can GPU/Qwen, ep cung output va bbox do
     mock_vlm: true
-    mock_response: '[{"color": "red", "state": "waiting"}]'
+    mock_response: '[["red", "waiting"]]'
 
     # These inputs originate in one Block-B RGB callback and share its stamp.
     rgb_topic: /camera/color/image_raw
@@ -26,7 +26,7 @@ social_vlm_interaction:
     vlm_require_cuda: true
     # Keep every FP4/NF4 visual-merger layer on one GPU; do not CPU-offload it.
     vlm_device: cuda:0
-    # 64 tokens is enough for a few JSON objects (color + state pairs).
+    # 64 tokens is enough for a few [color, state] pairs.
     vlm_max_new_tokens: 64
     vlm_min_pixels: 3136       # 56 * 56  — minimum resolution per frame patch
     vlm_max_pixels: 50176      # 64 * 28 * 28  (quartered from original 200704, ~20% faster)
@@ -38,7 +38,8 @@ social_vlm_interaction:
     vlm_frame_interval_s: 0.5
     sync_cache_size: 12
 
-    # Prompt matches the fine-tuned color + state contract. The node maps this
-    # color back to the current ByteTrack person_id before publishing the result.
+    # Use the same list prompt as the real profile and parser.
     state_prompt: >
-      You are given 4 sequential images from the same short video clip in temporal order (frame 1 → frame 4).\nEach person is marked by a colored bounding box.\nThe bounding-box color consistently identifies the same person across all 4 frames.\nThe possible bounding-box colors are red, green, blue, yellow, and magenta.\nExamine all 4 images together as one temporal sequence.\nTrack each person by their bounding-box color and assign exactly one state to that color.\nSTATE DEFINITIONS\n\n- "walking": a person who is moving.\n- "waiting": a person who remains approximately stationary.\n- "talking": a person interacting or conversing with another person.\n\nDetermine the state from the movement trajectory across the sequence, not from a single frame.\nReturn only a JSON array with one object per person present in the clip.\nThe array must contain one or two objects, matching the number of people present.\nEach object must contain exactly two fields: "color" and "state".\nUse the lowercase bounding-box color as "color" and one of "walking", "waiting", or "talking" as "state".\nDo not include explanations, Markdown, or any additional fields.
+      For each colored bounding box (red, green, blue, yellow, pink) in this video,
+      classify the person's state as 'waiting', 'talking', or 'walking'.
+      Return ONLY a 2D list with one [color, state] pair per box.

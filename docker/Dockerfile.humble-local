@@ -1,0 +1,22 @@
+FROM ros:humble-ros-base
+SHELL ["/bin/bash", "-c"]
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update && apt-get install -y --no-install-recommends \
+    build-essential python3-colcon-common-extensions python3-pip \
+    ros-humble-navigation2 ros-humble-nav2-bringup ros-humble-gazebo-ros-pkgs \
+    ros-humble-robot-localization ros-humble-vision-msgs ros-humble-cv-bridge \
+    ros-humble-xacro ros-humble-joint-state-publisher ros-humble-robot-state-publisher \
+    ros-humble-rviz2 ros-humble-slam-toolbox ros-humble-image-proc \
+    ros-humble-depth-image-proc python3-scipy python3-opencv python3-matplotlib \
+    python3-networkx python3-collada \
+    && rm -rf /var/lib/apt/lists/*
+RUN python3 -m pip install --no-cache-dir --no-deps trimesh==4.4.9
+ARG LOCAL_UID=1000
+ARG LOCAL_GID=1000
+RUN groupadd --gid ${LOCAL_GID} vlmuser \
+    && useradd --uid ${LOCAL_UID} --gid ${LOCAL_GID} --no-create-home --home-dir /work --shell /bin/bash vlmuser
+# NVIDIA runtime adds the host render-device group to GPU containers.
+ARG LOCAL_RENDER_GID=110
+RUN getent group ${LOCAL_RENDER_GID} >/dev/null || groupadd --gid ${LOCAL_RENDER_GID} host-render
+ENV ROS_DOMAIN_ID=73
+WORKDIR /work

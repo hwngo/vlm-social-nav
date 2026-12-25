@@ -39,9 +39,12 @@ install(TARGETS social_layer
 install(DIRECTORY include/ DESTINATION include)
 install(FILES social_layer_plugin.xml DESTINATION share/${PROJECT_NAME})
 install(FILES README.md RUN_SCENARIOS.txt DESTINATION share/${PROJECT_NAME})
+install(FILES EXPERIMENT_METRICS.md DESTINATION share/${PROJECT_NAME})
 install(DIRECTORY launch config models rviz DESTINATION share/${PROJECT_NAME}
   PATTERN "__pycache__" EXCLUDE)
 install(PROGRAMS
+  scripts/experiment_metrics.py
+  scripts/experiment_metrics_core.py
   scripts/release_animated_people.py
   scripts/social_velocity_filter.py
   scripts/vlm_dwa_geometry.py

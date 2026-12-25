@@ -16,6 +16,8 @@ class NumpyCheckpointCompatTest(unittest.TestCase):
         numpy_private_core = importlib.import_module('numpy._core')
         numpy_private_multiarray = importlib.import_module(
             'numpy._core.multiarray')
+        numpy_private_numeric = importlib.import_module(
+            'numpy._core.numeric')
 
         if int(np.__version__.split('.', maxsplit=1)[0]) < 2:
             self.assertTrue(installed)
@@ -23,6 +25,8 @@ class NumpyCheckpointCompatTest(unittest.TestCase):
                           importlib.import_module('numpy.core'))
             self.assertIs(numpy_private_multiarray,
                           importlib.import_module('numpy.core.multiarray'))
+            self.assertIs(numpy_private_numeric,
+                          importlib.import_module('numpy.core.numeric'))
         else:
             self.assertFalse(installed)
 

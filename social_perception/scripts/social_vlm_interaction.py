@@ -81,6 +81,12 @@ STATE_VALUE_PATTERN = re.compile(
     r'"state"\s*:\s*"(?P<state>[a-zA-Z_]+)"',
     re.IGNORECASE,
 )
+# The walking checkpoint emits [["color", "state"]] rather than JSON objects.
+# Locate only the state token so its generation probability can size the zone.
+LIST_STATE_PATTERN = re.compile(
+    r'\[\s*"[a-zA-Z_]+"\s*,\s*"(?P<state>[a-zA-Z_]+)"\s*\]',
+    re.IGNORECASE,
+)
 
 
 def stamp_ns(header) -> int:
@@ -228,7 +234,12 @@ class QwenLoraBackend:
 
         state_confidences: List[Tuple[str, float]] = []
         max_scored_index = min(len(token_ids), len(generation_scores))
-        for match in STATE_VALUE_PATTERN.finditer(decoded_text):
+        state_matches = sorted(
+            (*STATE_VALUE_PATTERN.finditer(decoded_text),
+             *LIST_STATE_PATTERN.finditer(decoded_text)),
+            key=lambda match: match.start(),
+        )
+        for match in state_matches:
             state_start, state_end = match.span('state')
             state_token_indices = [
                 idx
@@ -256,7 +267,7 @@ class QwenLoraBackend:
         response: str,
         state_confidences: List[Tuple[str, float]],
     ) -> str:
-        """Inject calibrated token confidence into JSON objects in the response text."""
+        """Attach token confidence to each state in either supported JSON shape."""
         json_start = response.find('[')
         json_end = response.rfind(']')
         if json_start < 0 or json_end < json_start:
@@ -272,6 +283,9 @@ class QwenLoraBackend:
         for item, (scored_state, confidence) in zip(payload, state_confidences):
             if isinstance(item, dict) and str(item.get('state', '')).lower() == scored_state:
                 item['confidence'] = round(float(confidence), 4)
+            elif (isinstance(item, list) and len(item) == 2
+                  and str(item[1]).lower() == scored_state):
+                item.append(round(float(confidence), 4))
 
         return json.dumps(payload, ensure_ascii=False)
 
@@ -779,6 +793,11 @@ class SocialVlmInteraction(Node):
             if isinstance(item, list) and len(item) >= 2:
                 color_key = str(item[0]).strip().lower()
                 state = str(item[1]).strip().lower()
+                if len(item) >= 3:
+                    try:
+                        confidence = min(1.0, max(0.0, float(item[2])))
+                    except (TypeError, ValueError):
+                        confidence = 0.0
                 identity = color_map.get(color_key)
                 if identity is None:
                     try:

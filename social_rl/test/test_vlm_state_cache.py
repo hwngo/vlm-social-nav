@@ -25,7 +25,8 @@ def _result(source_seconds, *states, inference_seconds=None):
     return SimpleNamespace(
         header=_header(source_seconds),
         inference_stamp=_header(inference_seconds).stamp,
-        states=[SimpleNamespace(person_id=person_id, state=state)
+        states=[SimpleNamespace(person_id=person_id, state=state,
+                                confidence=1.0)
                 for person_id, state in states])
 
 
@@ -117,4 +118,5 @@ def test_single_talking_person_creates_individual_zone():
     assert zone.hardness == 'soft'
     assert zone.track_ids == ('person_1',)
     assert zone.trajectory_of_zone[0].center == (1.0, 0.0)
-    assert zone.trajectory_of_zone[0].orientation == 0.5
+    # A lone talking person receives the circular base zone; its yaw is 0.
+    assert zone.trajectory_of_zone[0].orientation == 0.0

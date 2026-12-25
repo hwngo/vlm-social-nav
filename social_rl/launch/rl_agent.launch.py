@@ -152,6 +152,12 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'mock_fixed_waiting', default_value='false',
             description='Tự tạo vùng waiting giả lập cố định trên map để test RL không cần camera/VLM'),
+        DeclareLaunchArgument(
+            'mock_walking_gt', default_value='false',
+            description='Giả lập output VLM thành walking theo hướng YOLO-Pose để test lock 10s'),
+        DeclareLaunchArgument(
+            'mock_walking_speed', default_value='0.5',
+            description='Tốc độ giả lập (m/s) cho mock_walking_gt'),
 
         # The one TF edge /social_gt/people needs, and only when nothing else
         # is publishing it. gazebo.launch.py already gives world -> map at the
@@ -197,6 +203,10 @@ def generate_launch_description():
                 'field_topic': '/social_rl/constraint_field',
                 'mock_fixed_waiting': ParameterValue(
                     LaunchConfiguration('mock_fixed_waiting'), value_type=bool),
+                'mock_walking_gt': ParameterValue(
+                    LaunchConfiguration('mock_walking_gt'), value_type=bool),
+                'mock_walking_speed': ParameterValue(
+                    LaunchConfiguration('mock_walking_speed'), value_type=float),
                 # ZoneMarkers owns this topic in ground-truth simulation.
                 # Otherwise both publishers send Marker.DELETEALL messages
                 # and make the waiting contours flicker in RViz.

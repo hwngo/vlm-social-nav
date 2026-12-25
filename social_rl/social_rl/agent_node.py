@@ -39,18 +39,14 @@ from social_rl.velocity_smoother import VelocitySmoother
 
 def _install_numpy_checkpoint_compat():
     """Expose NumPy 2 pickle module names when running NumPy 1.x."""
-    try:
-        importlib.import_module('numpy._core')
+    if int(np.__version__.split('.', maxsplit=1)[0]) >= 2:
         return False
-    except ModuleNotFoundError as error:
-        if error.name != 'numpy._core':
-            raise
 
     # NumPy 2 renamed its private ``core`` package to ``_core``. Checkpoints
-    # saved there retain those private names in cloudpickle even though the
-    # ndarray representation is still readable by NumPy 1.x.
+    # saved there retain those private names in cloudpickle. NumPy 1.x may
+    # expose a partial _core shim, so always install the complete aliases.
     numpy_core = importlib.import_module('numpy.core')
-    sys.modules.setdefault('numpy._core', numpy_core)
+    sys.modules['numpy._core'] = numpy_core
     for module_name in (
             '_multiarray_umath', 'multiarray', 'numeric', 'umath'):
         module = importlib.import_module(f'numpy.core.{module_name}')
@@ -126,7 +122,7 @@ class SocialRlAgent(Node):
                 f'observation layout these weights expect.')
         with open(config_path, 'r') as handle:
             saved = yaml.safe_load(handle) or {}
-        self._env_config = EnvConfig.from_dict(saved.get('env', {}))
+        self._env_config = EnvConfig.from_deployment_dict(saved.get('env', {}))
         goal_frame_override = str(
             self.get_parameter('goal_frame_override').value)
         if goal_frame_override:
@@ -135,7 +131,7 @@ class SocialRlAgent(Node):
             self.get_parameter('people_topic_override').value)
         if people_topic_override:
             self._env_config.people_topic = people_topic_override
-        self._observation_config = ObservationConfig.from_dict(
+        self._observation_config = ObservationConfig.from_deployment_dict(
             saved.get('observation', {}))
         # Only the arrival radius is read, not the whole reward block: the
         # reward shapes training and takes no part in the control loop.

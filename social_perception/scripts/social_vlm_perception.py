@@ -24,6 +24,7 @@ warnings.filterwarnings('ignore', message='You passed `quantization_config`.*')
 
 import cv2
 import numpy as np
+from human_motion_kalman import HumanVelocityTracker
 import rclpy
 from ament_index_python.packages import get_package_share_directory
 from rclpy.callback_groups import MutuallyExclusiveCallbackGroup
@@ -439,7 +440,11 @@ class SocialVlmPerception(Node):
         self.duplicate_distance = float(
             self.get_parameter('duplicate_merge_distance').value)
         self.track_timeout = float(self.get_parameter('tracking_timeout').value)
-        self.velocity_alpha = float(self.get_parameter('velocity_smoothing').value)
+        self.velocity_tracker = HumanVelocityTracker(
+            position_std=float(self.get_parameter('kalman_position_std_m').value),
+            acceleration_std=float(self.get_parameter('kalman_acceleration_std_mps2').value),
+            initial_velocity_std=float(self.get_parameter('kalman_initial_velocity_std_mps').value),
+            reset_gap_s=float(self.get_parameter('kalman_reset_gap_s').value))
         self.robot_frame = str(self.get_parameter('robot_frame').value)
         self.max_odom_age = float(self.get_parameter('maximum_odom_age').value)
         self.prediction_horizon = float(
@@ -678,7 +683,16 @@ class SocialVlmPerception(Node):
             'bytetrack_config': 'config/bytetrack.yaml',
             'duplicate_merge_distance': 0.6,
             'tracking_timeout': 6.0,
-            'velocity_smoothing': 0.35,
+            'velocity_smoothing': 0.35,  # Legacy EMA knob, no longer used.
+            # Positive standard deviations: measurement [m], process
+            # acceleration [m/s^2], initial velocity [m/s]. Larger process
+            # noise follows speed changes faster, at the expense of smoothness.
+            'kalman_position_std_m': 0.15,
+            'kalman_acceleration_std_mps2': 0.7,
+            'kalman_initial_velocity_std_mps': 1.0,
+            # > 0 seconds since last real observation: reset velocity to zero
+            # after this gap. This does not extend the track retention timeout.
+            'kalman_reset_gap_s': 1.0,
             'robot_frame': 'base_link',
             'odom_topic': '/odom',
             'maximum_odom_age': 0.2,
@@ -1225,19 +1239,13 @@ class SocialVlmPerception(Node):
         return self.transform_optical_point(optical, transform)
 
     def track_velocity(self, track_id, point, stamp_value):
-        """Estimate map-frame velocity for the stable ID assigned by ByteTrack."""
-        previous = self.tracks.get(track_id)
-        if previous is None:
-            return (0.0, 0.0, 0.0)
-        dt = stamp_value - previous['stamp']
-        if dt <= 1e-3:
-            return (0.0, 0.0, 0.0)
-        measured = tuple((point[index] - previous['point'][index]) / dt
-                         for index in range(3))
-        return tuple(
-            self.velocity_alpha * measured[index] +
-            (1.0 - self.velocity_alpha) * previous['velocity'][index]
-            for index in range(3))
+        """Estimate planar m/s in target_frame using RGB stamps and raw IDs.
+
+        target_frame must be fixed in the environment (odom/map), so robot
+        motion is removed by TF before filtering. No velocity clipping is used.
+        """
+        return self.velocity_tracker.update(
+            track_id, point[0], point[1], stamp_value)
 
     def reset_bytetrack(self):
         """Forget tracks when the simulator removes all actors."""
@@ -1382,6 +1390,8 @@ class SocialVlmPerception(Node):
                 # callback group that owns tracking, so the clear callback can
                 # never reset ByteTrack while association is running it.
                 self.tracks = {}
+                self.velocity_tracker.clear()
+                self.display_id_map.clear()
                 self.tracks_generation = frame_generation
                 reset_bytetrack = True
         # Keep one immutable reference throughout this inference even if the
@@ -1501,7 +1511,9 @@ class SocialVlmPerception(Node):
                 if track_id is None:
                     continue
                 previous_track = self.tracks.get(track_id)
-                velocity = self.track_velocity(track_id, point, stamp_value)
+                # Display slots can be reused; motion state belongs to the
+                # raw ByteTrack identity, never the color/display slot.
+                velocity = self.track_velocity(raw_track_id, point, stamp_value)
 
                 keypoints_2d, keypoints_3d, points_3d = self.localize_keypoints(
                     pose_keypoints, depth_image, image.shape, transform)
@@ -1622,6 +1634,8 @@ class SocialVlmPerception(Node):
         stale_raw_ids = [rid for rid, did in self.display_id_map.items() if did not in new_tracks]
         for rid in stale_raw_ids:
             del self.display_id_map[rid]
+        # Coasting republishes stored state only; it is not a new measurement.
+        self.velocity_tracker.retain(self.display_id_map)
 
         visible_ids = {item.id for item in people.people}
         removed_completed_result = False
@@ -1631,6 +1645,8 @@ class SocialVlmPerception(Node):
                 # it would make old actors visible again and could validate an
                 # obsolete VLM answer.
                 self.tracks = {}
+                self.velocity_tracker.clear()
+                self.display_id_map.clear()
                 self.tracks_generation = self.scene_generation
                 return
             # Somebody leaving the frame invalidates work about *them*, not the

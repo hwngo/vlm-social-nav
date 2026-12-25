@@ -48,6 +48,9 @@ endforeach()
 install(PROGRAMS
   ${SOCIAL_PERCEPTION_SCRIPTS}
   DESTINATION lib/${PROJECT_NAME})
+# Importable helper beside the executable, also for non-symlink installs.
+install(FILES scripts/human_motion_kalman.py
+  DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY config launch DESTINATION share/${PROJECT_NAME}
   PATTERN "__pycache__" EXCLUDE)
 install(FILES README.md requirements.txt DESTINATION share/${PROJECT_NAME})

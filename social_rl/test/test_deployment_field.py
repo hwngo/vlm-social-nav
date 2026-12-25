@@ -3,13 +3,32 @@
 from types import SimpleNamespace
 import math
 
+import pytest
+
 from social_rl.constraint_field import (ConstraintField, ConstraintFieldConfig,
                                         Zone, ZoneSample, compile_zones)
 from social_rl.constraint_field_node import (DeploymentConstraintFieldNode,
                                              LockedTalkingField,
-                                             waiting_only_field)
+                                             recent_person_field)
+from social_rl.field_transport import field_from_json
 from social_rl.observation import RelativeEntity
-from social_rl.ros_interface import PerceptionBridge
+from social_rl.ros_interface import EnvConfig, PerceptionBridge
+
+
+def test_walking_checkpoint_sampler_keys_do_not_block_deployment():
+    saved = {
+        'goal_frame': 'odom', 'control_period': 0.2,
+        'walking_routes': [[0.0, 0.0, 3.5, 0.0]],
+        'walking_categories': [{'name': 'head_on', 'share': 1.0}],
+        'walking_robot_speed': 0.44,
+    }
+
+    config = EnvConfig.from_deployment_dict(saved)
+
+    assert config.goal_frame == 'odom'
+    assert config.control_period == 0.2
+    with pytest.raises(ValueError, match='unknown env keys'):
+        EnvConfig.from_deployment_dict({**saved, 'unexpected_runtime_key': 1})
 
 
 class _Memory:
@@ -113,7 +132,7 @@ def _field(center, *, scene_type='talking', hardness='hard'):
 
 
 def test_first_talking_zone_is_fixed_in_odom_and_cannot_be_replaced():
-    latch = LockedTalkingField('odom', 'base_link')
+    latch = LockedTalkingField('odom', 'base_link', retention_seconds=100.0)
 
     # Robot is at odom x=2, so base_link x=1 is odom x=3.
     assert latch.try_lock(_field((1.0, 0.0)), _transform(-2.0), 10.0)
@@ -138,7 +157,7 @@ def test_first_talking_zone_is_fixed_in_odom_and_cannot_be_replaced():
 
 
 def test_talking_hold_starts_when_first_member_leaves_camera():
-    latch = LockedTalkingField('odom', 'base_link')
+    latch = LockedTalkingField('odom', 'base_link', retention_seconds=100.0)
     observed_at = {'one': 10.0, 'two': 10.0}
     assert latch.try_lock(
         _field((1.0, 0.0)), _transform(0.0), 10.0, observed_at)
@@ -153,14 +172,14 @@ def test_talking_hold_starts_when_first_member_leaves_camera():
 
 
 def test_missing_pair_observation_cannot_extend_talking_hold():
-    latch = LockedTalkingField('odom', 'base_link')
+    latch = LockedTalkingField('odom', 'base_link', retention_seconds=100.0)
     assert latch.try_lock(_field((1.0, 0.0)), _transform(0.0), 10.0)
     latch.note_observations({'one': 90.0}, 90.0)
     assert latch.expire_if_due(110.0)
 
 
 def test_expired_talking_pair_cannot_relock_from_people_memory():
-    latch = LockedTalkingField('odom', 'base_link')
+    latch = LockedTalkingField('odom', 'base_link', retention_seconds=100.0)
     pair = _field((1.0, 0.0))
     observed_at = {'one': 10.0, 'two': 10.0}
     assert latch.try_lock(pair, _transform(0.0), 10.0, observed_at)
@@ -180,17 +199,28 @@ def test_non_talking_zone_does_not_lock_the_field():
     assert not latch.locked
 
 
-def test_waiting_only_field_keeps_single_person_waiting_zone():
-    """Deployment must render a VLM-confirmed waiting person without a pair."""
+def test_waiting_zone_follows_track_instead_of_locking_old_position():
+    latch = LockedTalkingField('odom', 'base_link')
+    waiting = _field((1.0, 0.0), scene_type='waiting', hardness='soft')
+
+    assert not latch.try_lock(waiting, _transform(0.0), 10.0,
+                              {'one': 10.0})
+    assert not latch.locked
+    updated = _field((1.7, 0.0), scene_type='passing', hardness='soft')
+    assert recent_person_field(updated, {'one': 11.0}, 11.0).zones == updated.zones
+
+
+def test_recent_person_field_keeps_waiting_and_passing_zones():
+    """Deployment must render live personal zones from tracker and VLM."""
     waiting = _field((1.0, 0.0), scene_type='waiting', hardness='soft').zones[0]
     passing = _field((2.0, 0.0), scene_type='passing', hardness='soft').zones[0]
     candidate = ConstraintField(
         timestamp=0.0, frame='base_link', horizon_steps=1, dt=0.0,
         zones=(waiting, passing))
 
-    field = waiting_only_field(candidate)
+    field = recent_person_field(candidate, {'one': 10.0}, 10.0)
 
-    assert field.zones == (waiting,)
+    assert field.zones == (waiting, passing)
 
 
 def test_waiting_hold_expires_from_last_camera_observation():
@@ -199,9 +229,58 @@ def test_waiting_hold_expires_from_last_camera_observation():
         timestamp=0.0, frame='base_link', horizon_steps=1, dt=0.0,
         zones=(waiting,))
 
-    assert waiting_only_field(field, {'one': 10.0}, 109.999).zones == (waiting,)
-    assert waiting_only_field(field, {'one': 10.0}, 110.0).zones == ()
-    assert waiting_only_field(field, {}, 11.0).zones == ()
+    assert recent_person_field(field, {'one': 10.0}, 19.999).zones == (waiting,)
+    assert recent_person_field(field, {'one': 10.0}, 20.0).zones == ()
+    assert recent_person_field(field, {}, 11.0).zones == ()
+
+
+def test_passing_zone_expires_quickly_after_camera_loss():
+    passing = _field((1.0, 0.0), scene_type='passing', hardness='soft').zones[0]
+    field = ConstraintField(
+        timestamp=0.0, frame='base_link', horizon_steps=1, dt=0.0,
+        zones=(passing,))
+
+    assert recent_person_field(field, {'one': 10.0}, 10.999).zones == (passing,)
+    assert recent_person_field(field, {'one': 10.0}, 11.0).zones == ()
+    assert recent_person_field(field, {}, 10.1).zones == ()
+
+
+def test_deployment_publishes_live_walking_zone_to_rl_field():
+    """The RL input must contain the moving zone at the track's new position."""
+    positions = [(1.0, 0.0)]
+    messages = []
+    node = SimpleNamespace(
+        _mock_fixed_waiting=False,
+        _simulation_ground_truth=False,
+        _field_latch=LockedTalkingField('odom', 'base_link'),
+        _observed_at={'person_1': 10.0},
+        _retention_seconds=10.0,
+        _moving_max_age_seconds=1.0,
+        _marker_pub=None,
+        _field_pub=SimpleNamespace(publish=messages.append),
+        get_clock=lambda: SimpleNamespace(
+            now=lambda: SimpleNamespace(nanoseconds=10_000_000_000)),
+    )
+    node._bridge = SimpleNamespace(
+        deployment_constraint_field=lambda: compile_zones([
+            RelativeEntity(
+                x=positions[-1][0], y=positions[-1][1], vx=0.7, vy=0.0,
+                scene_type='passing', track_id='person_1',
+                scene_confidence=0.0),
+        ], ConstraintFieldConfig()),
+        goal_transform=lambda: _transform(0.0),
+    )
+
+    DeploymentConstraintFieldNode._publish_field(node)
+    positions.append((1.4, 0.0))
+    DeploymentConstraintFieldNode._publish_field(node)
+
+    assert len(messages) == 2
+    fields = [field_from_json(message.data) for message in messages]
+    assert [field.zones[0].scene_type for field in fields] == [
+        'passing', 'passing']
+    assert [field.zones[0].trajectory_of_zone[0].center for field in fields] == [
+        (1.0, 0.0), (1.4, 0.0)]
 
 
 def test_camera_observations_do_not_renew_missing_people():

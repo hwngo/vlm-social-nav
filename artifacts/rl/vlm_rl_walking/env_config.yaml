@@ -1,0 +1,603 @@
+env:
+  cmd_vel_topic: /cmd_vel
+  scan_topic: /scan
+  people_source: ground_truth
+  people_topic: /people
+  vlm_states_topic: /social_perception/vlm_person_states
+  vlm_state_timeout: 25.0
+  people_camera_only: true
+  camera_fov: 1.50098
+  camera_max_range: 12.0
+  camera_offset_x: 0.1
+  people_occlusion: true
+  occlusion_person_width: 0.5
+  occlusion_margin: 0.3
+  occlusion_blocked_fraction: 0.5
+  people_memory_time: 6.0
+  people_memory_time_still: 6.0
+  vlm_noise: false
+  vlm_period: 0.5
+  vlm_wrong_label_prob: 0.2
+  vlm_abstain_prob: 0.1
+  vlm_facing_sigma: 0.0
+  vlm_facing_lost_prob: 0.0
+  vlm_seed: 0
+  vlm_confidence_min: 0.7
+  vlm_confidence_max: 0.9
+  measure_hidden_intrusion: true
+  ground_truth_people_topic: /social_gt/people
+  model_states_topic: /model_states
+  scenario_topic: /animated_people/scenario
+  odom_topic: /odom
+  robot_frame: base_link
+  goal_frame: odom
+  control_period: 0.2
+  scan_timeout: 0.5
+  max_episode_steps: 250
+  people_timeout: 1.0
+  odom_timeout: 0.5
+  startup_timeout: 60.0
+  max_linear_speed: 0.5
+  max_angular_speed: 1.0
+  allow_reverse: false
+  velocity_smoothing_enabled: true
+  max_linear_acceleration: 0.5
+  max_angular_acceleration: 1.25
+  randomize_start: true
+  random_start_yaw_limit: 1.0471975512
+  reverse_list_routes: false
+  talking_start_yaw_noise: 0.0
+  talking_goal_clearance: 1.9
+  talking_minimum_route_distance: 3.5
+  entity_name: linorobot2
+  set_entity_state_service: /set_entity_state
+  ekf_set_pose_service: /set_pose
+  reseed_localization: true
+  start_poses:
+  - - 0.0
+    - 0.0
+    - 0.0
+  - - 0.5
+    - 0.5
+    - 0.6
+  - - 1.0
+    - 0.0
+    - 0.3
+  - - 0.3
+    - 0.7
+    - -0.4
+  - - 3.0
+    - -1.0
+    - 0.0
+  - - 4.0
+    - 0.5
+    - 0.0
+  - - 6.0
+    - 0.5
+    - 0.0
+  goals:
+  - - 3.0
+    - -1.0
+  - - 3.5
+    - 0.0
+  - - 4.0
+    - 0.5
+  - - 4.5
+    - 0.8
+  - - 5.5
+    - -0.2
+  - - 6.0
+    - 0.5
+  - - -1.5
+    - -0.5
+  - - -1.0
+    - 0.0
+  - - -0.5
+    - -0.5
+  waiting_routes:
+  - - 1.0
+    - 0.0
+    - 6.0
+    - 1.5
+    - -1
+  - - 1.25
+    - 0.25
+    - 6.25
+    - 1.45
+    - -1
+  - - 1.5
+    - 0.5
+    - 6.25
+    - 1.55
+    - -1
+  - - 1.0
+    - 1.1
+    - 6.25
+    - 1.15
+    - -1
+  - - 6.5
+    - 1.55
+    - 1.25
+    - 0.4
+    - -1
+  - - 6.3
+    - 1.4
+    - 1.0
+    - 0.6
+    - -1
+  - - 7.0
+    - 1.45
+    - 0.75
+    - 0.15
+    - -1
+  - - 7.25
+    - 1.45
+    - 1.0
+    - 0.2
+    - -1
+  waiting_yaw_noise: 0.35
+  waiting_object_model: BookshelfA_01_002
+  waiting_object_half_thickness: 0.36
+  walking_routes:
+  - - 0.0
+    - 0.0
+    - 3.5
+    - 0.0
+  - - 0.0
+    - 0.0
+    - 4.0
+    - 0.5
+  - - 0.0
+    - 0.0
+    - 4.5
+    - 0.8
+  - - 0.0
+    - 0.0
+    - 5.5
+    - -0.2
+  - - 0.0
+    - 0.0
+    - -3.0
+    - -5.0
+  - - 0.0
+    - 0.0
+    - 6.0
+    - 0.5
+  - - 0.0
+    - 0.0
+    - 3.5
+    - 5.0
+  - - 0.0
+    - 0.0
+    - 6.5
+    - -5.0
+  - - 0.0
+    - 0.0
+    - 8.5
+    - 0.5
+  - - 0.5
+    - 0.5
+    - 4.0
+    - 0.5
+  - - 0.5
+    - 0.5
+    - 0.0
+    - -3.0
+  - - 0.5
+    - 0.5
+    - 4.5
+    - 0.8
+  - - 0.5
+    - 0.5
+    - 5.5
+    - -0.2
+  - - 0.5
+    - 0.5
+    - 3.5
+    - 5.0
+  - - 0.5
+    - 0.5
+    - 6.0
+    - 0.5
+  - - 0.5
+    - 0.5
+    - -3.0
+    - -5.0
+  - - 0.5
+    - 0.5
+    - 8.5
+    - 0.5
+  - - 0.5
+    - 0.5
+    - 6.5
+    - -5.0
+  - - 1.0
+    - 0.0
+    - 4.5
+    - 0.8
+  - - 1.0
+    - 0.0
+    - 5.5
+    - -0.2
+  - - 1.0
+    - 0.0
+    - 6.0
+    - 0.5
+  - - 1.0
+    - 0.0
+    - 3.5
+    - 5.0
+  - - 1.0
+    - 0.0
+    - -3.0
+    - -5.0
+  - - 1.0
+    - 0.0
+    - 6.5
+    - -5.0
+  - - 1.0
+    - 0.0
+    - 8.5
+    - 0.5
+  - - 0.3
+    - 0.7
+    - 4.0
+    - 0.5
+  - - 0.3
+    - 0.7
+    - 0.0
+    - -3.0
+  - - 0.3
+    - 0.7
+    - 4.5
+    - 0.8
+  - - 0.3
+    - 0.7
+    - 5.5
+    - -0.2
+  - - 0.3
+    - 0.7
+    - 3.5
+    - 5.0
+  - - 0.3
+    - 0.7
+    - 6.0
+    - 0.5
+  - - 0.3
+    - 0.7
+    - -3.0
+    - -5.0
+  - - 0.3
+    - 0.7
+    - 8.5
+    - 0.5
+  - - 0.3
+    - 0.7
+    - 6.5
+    - -5.0
+  - - 3.0
+    - -1.0
+    - -0.5
+    - -0.5
+  - - 3.0
+    - -1.0
+    - 0.0
+    - -3.0
+  - - 3.0
+    - -1.0
+    - -1.0
+    - 0.0
+  - - 3.0
+    - -1.0
+    - -1.5
+    - -0.5
+  - - 3.0
+    - -1.0
+    - 6.5
+    - -5.0
+  - - 3.0
+    - -1.0
+    - 8.5
+    - 0.5
+  - - 3.0
+    - -1.0
+    - 3.5
+    - 5.0
+  - - 3.0
+    - -1.0
+    - -3.0
+    - -5.0
+  - - 4.0
+    - 0.5
+    - 8.5
+    - 0.5
+  - - 4.0
+    - 0.5
+    - 3.5
+    - 5.0
+  - - 4.0
+    - 0.5
+    - -0.5
+    - -0.5
+  - - 4.0
+    - 0.5
+    - -1.0
+    - 0.0
+  - - 4.0
+    - 0.5
+    - 0.0
+    - -3.0
+  - - 4.0
+    - 0.5
+    - -1.5
+    - -0.5
+  - - 4.0
+    - 0.5
+    - 6.5
+    - -5.0
+  - - 4.0
+    - 0.5
+    - -3.0
+    - -5.0
+  - - 6.0
+    - 0.5
+    - 6.5
+    - -5.0
+  - - 6.0
+    - 0.5
+    - -0.5
+    - -0.5
+  - - 6.0
+    - 0.5
+    - 0.0
+    - -3.0
+  - - 6.0
+    - 0.5
+    - -1.0
+    - 0.0
+  - - 6.0
+    - 0.5
+    - -1.5
+    - -0.5
+  - - -3.0
+    - -1.5
+    - -3.0
+    - -5.0
+  - - -3.0
+    - -1.5
+    - -3.5
+    - 2.5
+  - - -3.0
+    - -1.5
+    - 3.0
+    - -1.0
+  - - -3.0
+    - -1.5
+    - 3.5
+    - 0.0
+  - - -3.0
+    - -1.5
+    - 4.0
+    - 0.5
+  - - -3.0
+    - -1.5
+    - 4.5
+    - 0.8
+  - - -3.0
+    - -1.5
+    - 5.5
+    - -0.2
+  - - -3.0
+    - 4.0
+    - -1.5
+    - -0.5
+  - - -3.0
+    - 4.0
+    - 3.5
+    - 5.0
+  - - -3.0
+    - 4.0
+    - 4.5
+    - 0.8
+  - - -3.0
+    - 4.0
+    - -3.0
+    - -5.0
+  - - 1.5
+    - 5.0
+    - 4.0
+    - 0.5
+  - - 1.5
+    - 5.0
+    - 4.5
+    - 0.8
+  - - 1.5
+    - 5.0
+    - 3.5
+    - 0.0
+  - - 1.5
+    - 5.0
+    - -3.5
+    - 2.5
+  - - 1.5
+    - 5.0
+    - 3.0
+    - -1.0
+  - - 1.5
+    - 5.0
+    - 6.0
+    - 0.5
+  - - 1.5
+    - 5.0
+    - 5.5
+    - -0.2
+  - - 1.5
+    - 5.0
+    - 0.0
+    - -3.0
+  - - 8.5
+    - -1.0
+    - 4.5
+    - 0.8
+  - - 8.5
+    - -1.0
+    - 6.5
+    - -5.0
+  - - 8.5
+    - -1.0
+    - 4.0
+    - 0.5
+  - - 8.5
+    - -1.0
+    - 3.5
+    - 0.0
+  - - 8.5
+    - -1.0
+    - 3.0
+    - -1.0
+  - - 8.5
+    - -1.0
+    - 0.0
+    - -3.0
+  - - 8.5
+    - -4.5
+    - 8.5
+    - 0.5
+  - - 8.5
+    - -4.5
+    - 5.5
+    - -0.2
+  - - 8.5
+    - -4.5
+    - 6.0
+    - 0.5
+  - - 8.5
+    - -4.5
+    - 3.0
+    - -1.0
+  - - 8.5
+    - -4.5
+    - 4.5
+    - 0.8
+  - - 8.5
+    - -4.5
+    - 3.5
+    - 0.0
+  - - 8.5
+    - -4.5
+    - 4.0
+    - 0.5
+  - - 3.5
+    - -5.0
+    - 3.0
+    - -1.0
+  - - 3.5
+    - -5.0
+    - 3.5
+    - 0.0
+  - - 3.5
+    - -5.0
+    - 5.5
+    - -0.2
+  - - 3.5
+    - -5.0
+    - 4.0
+    - 0.5
+  - - 3.5
+    - -5.0
+    - 4.5
+    - 0.8
+  - - 3.5
+    - -5.0
+    - 6.0
+    - 0.5
+  - - 3.5
+    - -5.0
+    - 8.5
+    - 0.5
+  walking_yaw_noise: 0.35
+  walking_map: linorobot2_navigation/maps/waiting_rl_train.yaml
+  walking_path_clearance: 0.4
+  walking_categories:
+  - name: head_on
+    share: 0.55
+    phi_min: 135.0
+    phi_max: 180.0
+    v_min: 0.3
+    v_max: 1.2
+  - name: crossing
+    share: 0.3
+    phi_min: 45.0
+    phi_max: 135.0
+    v_min: 0.3
+    v_max: 1.2
+  - name: overtake
+    share: 0.15
+    phi_min: 0.0
+    phi_max: 45.0
+    v_min: 0.15
+    v_max: 0.3
+  walking_meet_time:
+  - 4.0
+  - 8.0
+  walking_robot_speed: 0.44
+  walking_max_lead: 6.0
+  walking_after_meet: 3.0
+  walking_goal_clearance: 1.5
+  walking_max_tries: 20
+  minimum_goal_distance: 2.0
+  maximum_goal_distance: 10.0
+  free_space_map: ''
+  scenarios:
+  - none
+  - none
+  - none
+  - none
+  - none
+  - none
+  - walking
+  - walking
+  - walking
+  - walking
+  scenario_settle_time: 0.6
+  talking_offset_override: null
+  pause_between_steps: true
+  render: false
+observation:
+  grid_size: 32
+  grid_resolution: 0.2
+  scan_max_range: 5.0
+  scan_self_hit_radius: 0.15
+  goal_max_distance: 10.0
+  max_linear_speed: 0.5
+  max_angular_speed: 1.0
+  robot_frame: base_link
+  constraint_field:
+    prediction_times:
+    - 0.0
+    d0: 0.8
+    expansion_a: 0.5
+    speed_gain_k: 0.5
+    weights:
+      talking: 0.9
+      waiting: 0.7
+      passing: 0.5
+      walking: 0.5
+      ? ''
+      : 0.5
+    group_max_distance: 3.0
+    waiting_distance: 0.7
+    still_speed: 0.1
+reward:
+  goal_reward: 10.0
+  goal_distance: 0.35
+  obstacle_collision_penalty: -10.0
+  obstacle_collision_distance: 0.3
+  lambda_s: 3.0
+  w_talk: 1.0
+  w_view: 0.8
+  w_cross: 0.6
+  progress_gain: 3.0
+  heading_gain: 0.0
+  step_penalty: -0.04
+resumed_from: /home/son/social_rl_runs/20261215_230636/final_model.zip
